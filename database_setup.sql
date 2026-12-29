@@ -1,71 +1,81 @@
--- Script para crear la base de datos y tabla de videos en SQL Server de Azure
--- Ejecutar este script en tu servidor SQL Server para crear la estructura necesaria
+﻿-- ============================================================
+-- Mini YouTube - Script de creación de base de datos y datos demo
+-- Compatible con Azure SQL Database y SQL Server 2019+ / Express.
+-- Ejecutar con sqlcmd o desde SQL Server Management Studio (SSMS).
+-- ============================================================
 
--- Crear la base de datos si no existe
-IF NOT EXISTS (SELECT * FROM sys.databases WHERE name = 'miniyoutube')
+IF DB_ID(N'miniyoutube') IS NULL
 BEGIN
     CREATE DATABASE miniyoutube;
 END
 GO
 
--- Usar la base de datos miniyoutube
 USE miniyoutube;
 GO
 
--- Crear la tabla de videos
-IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'videos')
+-- Tabla dbo.videos con las columnas que consulta /api/videos
+IF OBJECT_ID(N'dbo.videos', N'U') IS NULL
 BEGIN
-    CREATE TABLE videos (
-        video_id NVARCHAR(255) PRIMARY KEY,
-        title NVARCHAR(500) NOT NULL,
-        description NVARCHAR(MAX) NULL,
-        creator NVARCHAR(255) NOT NULL,
-        blob_name NVARCHAR(255) NOT NULL,
-        views INT DEFAULT 0,
-        uploaded_at DATETIME2 DEFAULT GETDATE()
+    CREATE TABLE dbo.videos (
+        id_video NVARCHAR(64) NOT NULL PRIMARY KEY,
+        titulo NVARCHAR(200) NOT NULL,
+        descripcion NVARCHAR(MAX) NULL,
+        blob_Name NVARCHAR(255) NOT NULL,
+        fecha_subida DATETIME2 NOT NULL CONSTRAINT DF_videos_fecha_subida DEFAULT SYSUTCDATETIME(),
+        vistas INT NOT NULL CONSTRAINT DF_videos_vistas DEFAULT 0
     );
 END
 GO
 
--- Crear índices para mejor rendimiento
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_videos_uploaded_at')
+-- Índice para ordenar el catálogo por fecha
+IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes
+    WHERE name = N'IX_videos_fecha_subida' AND object_id = OBJECT_ID(N'dbo.videos')
+)
 BEGIN
-    CREATE INDEX IX_videos_uploaded_at ON videos(uploaded_at DESC);
+    CREATE INDEX IX_videos_fecha_subida ON dbo.videos(fecha_subida DESC);
 END
 GO
 
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_videos_creator')
+-- Datos de ejemplo (idempotentes)
+IF NOT EXISTS (SELECT 1 FROM dbo.videos WHERE id_video = N'video001')
 BEGIN
-    CREATE INDEX IX_videos_creator ON videos(creator);
+    INSERT INTO dbo.videos (id_video, titulo, descripcion, blob_Name, fecha_subida, vistas)
+    VALUES (
+        N'video001',
+        N'Demo: recorrido por el catálogo',
+        N'Video de ejemplo que muestra el catálogo de Mini YouTube con búsqueda local y reproducción integrada.',
+        N'demo-catalogo.mp4',
+        DATEADD(HOUR, -2, SYSUTCDATETIME()),
+        128
+    );
 END
 GO
 
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'IX_videos_views')
+IF NOT EXISTS (SELECT 1 FROM dbo.videos WHERE id_video = N'video002')
 BEGIN
-    CREATE INDEX IX_videos_views ON videos(views DESC);
+    INSERT INTO dbo.videos (id_video, titulo, descripcion, blob_Name, fecha_subida, vistas)
+    VALUES (
+        N'video002',
+        N'Demo: API con Next.js y SQL Server',
+        N'Recorrido por los endpoints GET /api/videos y GET /api/health y la consulta a la tabla dbo.videos.',
+        N'demo-api.mp4',
+        DATEADD(DAY, -1, SYSUTCDATETIME()),
+        342
+    );
 END
 GO
 
--- Insertar algunos videos de ejemplo (opcional)
--- Nota: En SQL Server usamos NVARCHAR para soportar caracteres especiales
-INSERT INTO videos (video_id, title, description, creator, blob_name, views) VALUES
-('video001', N'Mi primer video', N'Este es el contenido de mi primer video', N'Juan Pérez', 'video001.mp4', 150),
-('video002', N'Tutorial de Next.js', N'Aprende a crear APIs con Next.js', N'María García', 'video002.mp4', 320),
-('video003', N'Viaje a la montaña', N'Un video de mi reciente viaje a las montañas', N'Carlos López', 'video003.mp4', 89)
-WHERE NOT EXISTS (SELECT 1 FROM videos WHERE video_id IN ('video001', 'video002', 'video003'));
-GO
-
--- Mostrar la estructura de la tabla
-SELECT 
-    COLUMN_NAME,
-    DATA_TYPE,
-    IS_NULLABLE,
-    COLUMN_DEFAULT
-FROM INFORMATION_SCHEMA.COLUMNS 
-WHERE TABLE_NAME = 'videos'
-ORDER BY ORDINAL_POSITION;
-GO
-
--- Mostrar los datos insertados
-SELECT * FROM videos ORDER BY uploaded_at DESC;
+IF NOT EXISTS (SELECT 1 FROM dbo.videos WHERE id_video = N'video003')
+BEGIN
+    INSERT INTO dbo.videos (id_video, titulo, descripcion, blob_Name, fecha_subida, vistas)
+    VALUES (
+        N'video003',
+        N'Demo: reproducción desde Azure Blob Storage',
+        N'Clip de prueba para la reproducción en el navegador usando videos locales en public/videos o Azure Blob Storage.',
+        N'demo-reproduccion.mp4',
+        DATEADD(DAY, -2, SYSUTCDATETIME()),
+        87
+    );
+END
 GO

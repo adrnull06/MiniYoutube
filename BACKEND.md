@@ -1,239 +1,286 @@
-# Backend Mini YouTube - Versión Next.js API Routes con SQL Server + Azure Blob Storage
+# Backend de Mini YouTube
 
-## ¿Qué es este Backend?
+Backend integrado en Next.js 16 mediante **Route Handlers** del App Router. Usa **SQL Server** (`mssql`) para almacenar los metadatos del catálogo y resuelve la URL de cada video hacia **Azure Blob Storage** o hacia archivos locales en `public/videos`.
 
-Backend integrado en Next.js usando API Routes con SQL Server de Azure para metadatos y Azure Blob Storage para almacenamiento de videos. Arquitectura completamente en la nube de Microsoft.
+No hay servidor Express separado, ni MongoDB, ni MySQL, ni SDK de Azure Storage: el backend son tres archivos dentro de `src/`.
 
-## Estructura de Archivos
+## Estructura de archivos
 
+```text
+src/
+├── lib/
+│   └── db.js                     # Configuración de SQL Server y pool compartido
+└── app/
+    └── api/
+        ├── videos/
+        │   └── route.js          # GET /api/videos
+        └── health/
+            └── route.js          # GET /api/health
 ```
-src/app/api/
-├── videos/
-│   └── route.js        # Endpoint principal: GET /api/videos
-└── health/
-    └── route.js        # Endpoint de salud: GET /api/health
+
+Archivos relacionados:
+
+- `.env.local.example`: plantilla de variables de entorno (sin credenciales reales).
+- `database_setup.sql`: creación idempotente de base, tabla, índice y datos demo.
+- `public/videos/`: archivos MP4 usados cuando no se configura Azure Blob Storage.
+- `src/app/page.js`: cliente que consume `GET /api/videos`.
+
+> Solo existen dos endpoints: `GET /api/videos` y `GET /api/health`. El antiguo endpoint de diagnóstico `/api/test` fue eliminado.
+
+## Endpoints
+
+### `GET /api/videos`
+
+Devuelve todos los videos registrados en `dbo.videos`, ordenados por `fecha_subida` descendente. La ruta declara `export const dynamic = 'force-dynamic'` para que la respuesta no se almacene en caché estática.
+
+Consulta SQL ejecutada:
+
+```sql
+SELECT
+  id_video,
+  titulo,
+  descripcion,
+  blob_Name,
+  fecha_subida,
+  vistas
+FROM dbo.videos
+ORDER BY fecha_subida DESC
 ```
 
-## Endpoints Disponibles
+**Respuesta `200 OK`:**
 
-### GET /api/videos
-Retorna todos los videos con sus URLs desde Azure Blob Storage.
-
-**Respuesta:**
 ```json
 {
   "success": true,
+  "count": 3,
   "data": [
     {
       "videoId": "video001",
-      "title": "Mi primer video",
-      "description": "Este es el contenido de mi primer video",
-      "creator": "Juan Pérez",
-      "views": 150,
-      "uploadedAt": "2024-01-15T10:30:00.000Z",
-      "videoUrl": "https://account.blob.core.windows.net/videos/video001.mp4"
+      "title": "Demo: recorrido por el catálogo",
+      "description": "Video de ejemplo que muestra el catálogo de Mini YouTube con búsqueda local y reproducción integrada.",
+      "views": 128,
+      "uploadedAt": "2026-12-29T15:06:23.621Z",
+      "videoUrl": "/videos/demo-catalogo.mp4"
     }
-  ],
-  "count": 1
+  ]
 }
 ```
 
-### GET /api/health
-Verifica que el backend y SQL Server estén funcionando correctamente.
+**Mapeo de columnas SQL a JSON:**
 
-**Respuesta:**
+| Columna SQL | Campo JSON | Tipo JSON | Notas |
+| --- | --- | --- | --- |
+| `id_video` | `videoId` | string | Clave primaria. |
+| `titulo` | `title` | string | Título visible. |
+| `descripcion` | `description` | string o `null` | Descripción visible y usada por la búsqueda local. |
+| `vistas` | `views` | number | Valor almacenado; no se incrementa en el backend. |
+| `fecha_subida` | `uploadedAt` | string ISO 8601 | `Date` de JS serializado por `NextResponse.json`. |
+| `blob_Name` | `videoUrl` | string | URL relativa local o URL pública de Azure Blob Storage. |
+
+La respuesta no aplica paginación, filtros ni búsqueda: siempre devuelve todos los registros. El filtrado por texto ocurre en el navegador.
+
+**Respuestas de error (`500`):**
+
+```json
+{
+  "success": false,
+  "message": "Mensaje legible para el usuario"
+}
+```
+
+Algunos errores incluyen también `"code"` con el código del driver o `ERROR_DESCONOCIDO`. El error completo se registra en la consola del servidor (`console.error`).
+
+| Condición | `message` devuelto |
+| --- | --- |
+| Faltan `AZURE_SQL_SERVER`, `AZURE_SQL_USER` o `AZURE_SQL_PASSWORD` | `Faltan variables de entorno de SQL Server: <lista>. Revisa .env.local` |
+| Error de autenticación (`error.code === 'ELOGIN'`) | `Credenciales incorrectas de SQL Server` |
+| Tiempo de espera agotado (`error.code === 'ETIMEOUT'`) | `Timeout: revisa el firewall o la red de SQL Server` |
+| `EREQUEST` con mensaje `Invalid object name` | `La tabla "videos" no existe` |
+| Cualquier otro error | `Error interno al consultar los videos` con `code` |
+
+### `GET /api/health`
+
+Comprueba que el proceso de Next.js puede obtener el pool de conexiones y ejecutar una consulta mínima (`SELECT 1 AS test`). También declara `dynamic = 'force-dynamic'`.
+
+**Respuesta `200 OK`:**
+
 ```json
 {
   "status": "OK",
-  "timestamp": "2024-01-15T10:30:00.000Z",
+  "timestamp": "2026-12-29T17:07:27.070Z",
   "message": "Backend y SQL Server funcionando correctamente",
-  "database": "SQL Server de Azure conectado"
+  "database": "SQL Server conectado"
 }
 ```
 
-## Configuración
+**Respuesta `500`:**
 
-### 1. **Configurar SQL Server de Azure**
-1. Crea un servidor SQL Server en Azure
-2. Crea una base de datos llamada `miniyoutube`
-3. Habilita el acceso desde tu IP
-4. Obtén las credenciales
-
-### 2. **Configurar Azure Blob Storage**
-1. Crea una cuenta de Azure Storage
-2. Crea un contenedor llamado `videos`
-3. Obtén tu connection string
-
-### 3. **Configurar variables de entorno**
-```bash
-cp .env.local.example .env.local
+```json
+{
+  "status": "ERROR",
+  "timestamp": "2026-12-29T17:07:27.070Z",
+  "message": "Error en la conexion a SQL Server"
+}
 ```
 
-Edita el archivo `.env.local`:
-```env
-# SQL Server de Azure - Base de datos para metadatos de videos
-AZURE_SQL_SERVER=your-server.database.windows.net
-AZURE_SQL_USER=azureuser
-AZURE_SQL_PASSWORD=your_password
-AZURE_SQL_DATABASE=miniyoutube
+Si el error es de configuración incompleta, `message` contiene el detalle de las variables faltantes. El endpoint no devuelve la contraseña ni el stack trace.
 
-# Azure Blob Storage - Almacenamiento de archivos de video
-AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=youraccount;AccountKey=yourkey;EndpointSuffix=core.windows.net
-AZURE_STORAGE_CONTAINER_NAME=videos
-```
+## Conexión a SQL Server (`src/lib/db.js`)
 
-### 4. **Ejecutar script SQL**
-Ejecuta el script `database_setup.sql` en tu servidor SQL Server:
+`src/lib/db.js` centraliza la configuración para que ambos endpoints compartan el mismo pool:
 
-```bash
-# Usando SQL Server Management Studio
-# O usando Azure Data Studio
-# O desde la línea de comandos con sqlcmd
-sqlcmd -S your-server.database.windows.net -U azureuser -P your_password -d master -i database_setup.sql
-```
+- `getSqlConfig()` valida que existan `AZURE_SQL_SERVER`, `AZURE_SQL_USER` y `AZURE_SQL_PASSWORD`. Si falta alguna, lanza un error con `code = 'CONFIG_INCOMPLETA'`.
+- `getPool()` crea una única instancia de `sql.ConnectionPool`, la conecta y reutiliza la promesa entre peticiones. Si la conexión falla, limpia la promesa para permitir un nuevo intento.
+- El pool se configura con `max: 10`, `min: 0`, `idleTimeoutMillis: 100000`.
+- Timeouts: `connectionTimeout: 30000` y `requestTimeout: 30000` milisegundos.
+- `enableArithAbort: true` en las opciones de conexión.
 
-## Ejecución
+### Variables de entorno
 
-No necesitas servidor separado. El backend se activa con Next.js:
+| Variable | Obligatoria | Default en código | Descripción |
+| --- | --- | --- | --- |
+| `AZURE_SQL_SERVER` | Sí | — | Host o IP del servidor SQL Server. En Azure: `tu-servidor.database.windows.net`. |
+| `AZURE_SQL_DATABASE` | No | `miniyoutube` | Base de datos a usar. |
+| `AZURE_SQL_USER` | Sí | — | Usuario SQL. |
+| `AZURE_SQL_PASSWORD` | Sí | — | Contraseña del usuario SQL. |
+| `AZURE_SQL_PORT` | No | — | Puerto TCP; se convierte con `Number()`. Útil para SQL Server local. |
+| `AZURE_SQL_INSTANCE_NAME` | No | — | Se asigna a `options.instanceName` para instancias con nombre. |
+| `AZURE_SQL_ENCRYPT` | No | `true` | Se interpreta como booleano: solo `"true"` activa; cualquier otro valor desactiva. |
+| `AZURE_SQL_TRUST_SERVER_CERTIFICATE` | No | `false` | Se interpreta como booleano; usar `true` solo en local con certificado autofirmado. |
+| `AZURE_STORAGE_ACCOUNT_NAME` | No | — | Si está definido, activa las URLs de Azure Blob Storage. |
+| `AZURE_STORAGE_CONTAINER_NAME` | No | `videos` | Contenedor usado para construir la URL de Azure. |
 
-```bash
-npm run dev
-```
+La opción `encrypt` y `trustServerCertificate` están en `options` de la configuración de `mssql`; `port` y `options.instanceName` se añaden solo si las variables correspondientes existen.
 
-Los endpoints estarán disponibles en:
-- `http://localhost:3000/api/videos`
-- `http://localhost:3000/api/health`
+**No se usa** `AZURE_STORAGE_CONNECTION_STRING`, claves de cuenta ni SAS. La aplicación no sube archivos ni firma URLs.
 
-## Flujo de Funcionamiento
+## Resolución de la URL de video
 
-### Cuando visitas GET /api/videos:
+La función `buildVideoUrl(blobName)` de `src/app/api/videos/route.js` decide entre dos destinos:
 
-1. **Next.js recibe la petición** y la dirige a `src/app/api/videos/route.js`
-2. **Conexión a SQL Server** - Se conecta a la base de datos en Azure
-3. **Búsqueda de videos** - Ejecuta `SELECT video_id, title, description, creator, blob_name, views, uploaded_at FROM videos ORDER BY uploaded_at DESC`
-4. **Generación de URLs** - Para cada video, pide su URL a Azure Blob Storage
-5. **Respuesta JSON** - Devuelve todos los videos con sus URLs al frontend
+1. **Azure Blob Storage** si `AZURE_STORAGE_ACCOUNT_NAME` tiene un valor:
 
-## Modelo de Datos (SQL Server)
+   ```text
+   https://<AZURE_STORAGE_ACCOUNT_NAME>.blob.core.windows.net/<AZURE_STORAGE_CONTAINER_NAME>/<blob_Name>
+   ```
 
-### Tabla `videos`:
+   Cada segmento de `blob_Name` se codifica con `encodeURIComponent`. El contenedor debe permitir lectura pública de los blobs para que el navegador pueda reproducir el video; si el contenedor es privado, la URL devolverá un error de autorización.
 
-```sql
-CREATE TABLE videos (
-    video_id NVARCHAR(255) PRIMARY KEY,    -- ID único del video
-    title NVARCHAR(500) NOT NULL,           -- Título del video
-    description NVARCHAR(MAX) NULL,           -- Descripción (opcional)
-    creator NVARCHAR(255) NOT NULL,          -- Nombre del creador
-    blob_name NVARCHAR(255) NOT NULL,       -- Nombre del archivo en Azure
-    views INT DEFAULT 0,                     -- Contador de vistas
-    uploaded_at DATETIME2 DEFAULT GETDATE()  -- Fecha de subida
-);
-```
+2. **Archivo local** si `AZURE_STORAGE_ACCOUNT_NAME` no está definido o está vacío:
 
-### Índices para rendimiento:
-```sql
-CREATE INDEX IX_videos_uploaded_at ON videos(uploaded_at DESC);
-CREATE INDEX IX_videos_creator ON videos(creator);
-CREATE INDEX IX_videos_views ON videos(views DESC);
-```
+   ```text
+   /videos/<blob_Name>
+   ```
 
-### Datos de ejemplo:
-```sql
-INSERT INTO videos (video_id, title, description, creator, blob_name, views) VALUES
-('video001', N'Mi primer video', N'Descripción del video', N'Juan Pérez', 'video001.mp4', 150);
-```
+   Next.js sirve ese archivo desde `public/videos/<blob_Name>`. Los tres videos demo del repositorio usan este modo.
 
-## Ventajas de SQL Server + Azure Blob Storage
+El backend no actúa como proxy de video: devuelve la URL y el navegador carga el MP4 directamente desde Azure o desde el servidor de Next.js.
 
-### **Base de datos empresarial**
-- Alto rendimiento y escalabilidad
-- Soporte nativo para Unicode (NVARCHAR)
-- Integración perfecta con Azure
+## Base de datos
 
-### **Almacenamiento en la nube**
-- Escalabilidad ilimitada
-- Acceso global rápido con CDN
-- Sin preocupación por espacio en disco
+`database_setup.sql` está pensado para ejecutarse en Azure SQL Database o en SQL Server local. Es idempotente:
 
-### **Integrado con Next.js**
-- No necesitas servidor separado
-- Mismo proyecto para frontend y backend
-- Despliegue más simple
+- Crea la base `miniyoutube` si no existe.
+- Crea `dbo.videos` si no existe.
+- Crea el índice `IX_videos_fecha_subida` sobre `fecha_subida DESC`.
+- Inserta los registros `video001`, `video002` y `video003` solo si no existen.
 
-### **Arquitectura Microsoft completa**
-- Todo en el ecosistema Azure
-- Gestión centralizada
-- Seguridad integrada
+### Tabla `dbo.videos`
 
-## ¿Cómo Agregar un Nuevo Video?
+| Columna | Tipo | Restricciones | Descripción |
+| --- | --- | --- | --- |
+| `id_video` | `NVARCHAR(64)` | `PRIMARY KEY` | Identificador del video. |
+| `titulo` | `NVARCHAR(200)` | `NOT NULL` | Título. |
+| `descripcion` | `NVARCHAR(MAX)` | `NULL` | Descripción. |
+| `blob_Name` | `NVARCHAR(255)` | `NOT NULL` | Nombre del archivo/blob. |
+| `fecha_subida` | `DATETIME2` | `NOT NULL`, default `SYSUTCDATETIME()` | Fecha usada para ordenar y mostrar. |
+| `vistas` | `INT` | `NOT NULL`, default `0` | Vistas almacenadas; no se incrementan automáticamente. |
 
-### Método 1: SQL Directo
-```sql
-INSERT INTO videos (video_id, title, description, creator, blob_name) 
-VALUES ('video004', N'Mi nuevo video', N'Descripción', N'Mi Nombre', 'video004.mp4');
-```
+### Datos demo
 
-### Método 2: Subir archivo
-1. **Sube el video a Azure Blob Storage** (via Azure Portal o SDK)
-2. **Inserta el registro** en SQL Server con el nombre del archivo
-3. **El video aparecerá automáticamente** en GET /api/videos
+| `id_video` | `titulo` | `blob_Name` | `vistas` |
+| --- | --- | --- | --- |
+| `video001` | Demo: recorrido por el catálogo | `demo-catalogo.mp4` | 128 |
+| `video002` | Demo: API con Next.js y SQL Server | `demo-api.mp4` | 342 |
+| `video003` | Demo: reproducción desde Azure Blob Storage | `demo-reproduccion.mp4` | 87 |
 
-## Problemas Comunes
+Las fechas de los datos demo se calculan con `DATEADD` respecto a la hora de ejecución del script. Los archivos correspondientes están versionados en `public/videos/`.
 
-### "No puedo conectar a SQL Server"
-- Verifica tu firewall de Azure SQL Server
-- Verifica tus credenciales en `.env.local`
-- Asegúrate que la base de datos `miniyoutube` exista
+### Ejecución del script
 
-### "No puedo acceder a Azure Blob Storage"
-- Verifica tu `AZURE_STORAGE_CONNECTION_STRING` en `.env.local`
-- Asegúrate que el contenedor exista en Azure
-- Verifica los permisos del contenedor
+- **SQL Server local / SQL Express:**
 
-### "La tabla videos no existe"
-- Ejecuta el script: `sqlcmd -S server -U user -P pass -d master -i database_setup.sql`
-- Verifica que la tabla se creó: `SELECT name FROM sys.tables WHERE name = 'videos'`
+  ```bash
+  sqlcmd -S "localhost,1433" -E -C -f 65001 -i database_setup.sql
+  ```
 
-### "El endpoint no responde"
-- Verifica que el archivo `route.js` esté en la carpeta correcta
-- Reinicia el servidor de desarrollo: `npm run dev`
+  Ajusta el servidor y puerto a tu instancia. La opción `-f 65001` indica UTF-8 para preservar las tildes de los textos en español.
 
-## Conceptos Clave
+- **Docker con SQL Server 2022:**
 
-- **SQL Server**: Sistema de base de datos relacional de Microsoft
-- **Azure Blob Storage**: Servicio de almacenamiento en la nube de Microsoft
-- **API Routes**: Sistema de Next.js para crear endpoints
-- **Connection Pool**: Gestión de conexiones a SQL Server
-- **NVARCHAR**: Tipo de dato Unicode en SQL Server
+  ```bash
+  docker run --name miniyoutube-sql \
+    -e "ACCEPT_EULA=Y" \
+    -e "MSSQL_SA_PASSWORD=MiniYoutube_2026!" \
+    -p 1433:1433 \
+    -v "%cd%:/scripts" \
+    -d mcr.microsoft.com/mssql/server:2022-latest
 
-## Arquitectura Azure Completa
+  docker exec -it miniyoutube-sql /opt/mssql-tools18/bin/sqlcmd \
+    -S localhost -U sa -P "MiniYoutube_2026!" -C -f 65001 -i /scripts/database_setup.sql
+  ```
 
-```
-Frontend (Next.js) 
-    ↓ pide videos
-Backend (Next.js API)
-    ↓ busca metadatos
-SQL Server (Azure)
-    ↓ devuelve info básica
-Backend (Next.js API)
-    ↓ pide URLs
-Azure Blob Storage
-    ↓ devuelve URLs
-Backend (Next.js API)
-    ↓ junta todo
-Frontend (Next.js)
-    ↓ muestra videos con URLs directas
-```
+- **Azure SQL Database:** ejecuta el mismo script desde SSMS, Azure Data Studio o `sqlcmd` contra el servidor `*.database.windows.net` después de permitir tu IP en el firewall.
 
-## Comparación con MySQL
+## Reproducir el backend en local
 
-| Característica | MySQL | SQL Server Azure |
-|---------------|---------|-----------------|
-| Unicode | utf8mb4 | NVARCHAR (nativo) |
-| Fecha | TIMESTAMP | DATETIME2 |
-| Conexión | mysql2 | mssql |
-| Escalabilidad | Limitada | Ilimitada |
-| Costo | Variable | Por uso |
-| Integración | Manual | Nativa con Azure |
+1. `npm install`.
+2. Copia `.env.local.example` a `.env.local`.
+3. Ejecuta `database_setup.sql` en tu SQL Server local o en el contenedor Docker.
+4. Configura `.env.local` sin `AZURE_STORAGE_ACCOUNT_NAME` para usar los videos locales:
 
-¡Ahora tienes un backend con SQL Server + Azure Blob Storage completamente en la nube de Microsoft! 
+   ```env
+   AZURE_SQL_SERVER=localhost
+   AZURE_SQL_PORT=1433
+   AZURE_SQL_DATABASE=miniyoutube
+   AZURE_SQL_USER=sa
+   AZURE_SQL_PASSWORD=MiniYoutube_2026!
+   AZURE_SQL_ENCRYPT=false
+   AZURE_SQL_TRUST_SERVER_CERTIFICATE=true
+   AZURE_STORAGE_CONTAINER_NAME=videos
+   ```
+
+5. Ejecuta `npm run dev` y verifica:
+
+   ```bash
+   curl http://localhost:3000/api/health
+   curl http://localhost:3000/api/videos
+   ```
+
+No se requiere una cuenta de Azure para este flujo. Para usar Azure, consulta la sección [Uso con Azure](README.md#uso-con-azure-opcional) del README.
+
+## Seguridad y consideraciones
+
+- Las credenciales viven solo en `.env.local`, que está en `.gitignore`; `.env.local.example` solo contiene marcadores de posición.
+- Las respuestas de error no incluyen la contraseña ni detalles internos del stack; los detalles se registran en el servidor.
+- La consulta SQL de `GET /api/videos` es fija y no recibe parámetros del usuario, por lo que no hay entrada directa para inyección SQL en el estado actual.
+- No hay autenticación ni autorización: ambos endpoints son públicos dentro de la aplicación.
+- No hay CORS explícito porque la interfaz y la API se sirven desde el mismo origen.
+- Los videos en Azure se resuelven con URLs públicas; no se implementan URLs firmadas ni streaming seguro. No subas contenido sensible a un contenedor público.
+- No hay rate limiting ni protección adicional contra abuso en los endpoints.
+
+## Limitaciones actuales
+
+- Solo lectura de base de datos: no existen endpoints `POST`, `PUT` ni `DELETE`.
+- Sin subida de archivos, sin autenticación, sin panel de administración.
+- Sin paginación, búsqueda server-side, filtros ni ordenamiento configurable.
+- Sin contador de vistas actualizado al reproducir.
+- Sin pruebas automatizadas ni migraciones incrementales; el esquema se gestiona con `database_setup.sql`.
+- El pool es global al proceso de Node.js; en despliegues serverless con múltiples instancias cada instancia abre su propio pool.
+
+## Documentación relacionada
+
+- [`README.md`](README.md): presentación, arquitectura, instalación y uso de Azure.
+- [`MANUAL_USO.md`](MANUAL_USO.md): manual de uso, gestión de videos y solución de problemas.
+- [`database_setup.sql`](database_setup.sql): script de base de datos y datos demo.
+- [`.env.local.example`](.env.local.example): plantilla de variables de entorno.

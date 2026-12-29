@@ -50,29 +50,53 @@
   align-items: center;
   flex: 1;
   max-width: 600px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 24px;
+  overflow: hidden;
+}
+
+.searchBar:focus-within {
+  border-color: var(--accent);
 }
 
 .searchInput {
   flex: 1;
   padding: 12px 16px;
-  border: 1px solid var(--border-color);
-  border-radius: 24px 0 0 24px;
-  background-color: var(--card-bg);
+  border: none;
+  background-color: transparent;
   color: var(--text-primary);
   font-size: 16px;
   outline: none;
+  min-width: 0;
 }
 
 .searchInput::placeholder {
   color: var(--text-secondary);
 }
 
+.searchInput::-webkit-search-cancel-button {
+  display: none;
+}
+
+.clearButton {
+  padding: 8px 10px;
+  border: none;
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.clearButton:hover {
+  color: var(--text-primary);
+}
+
 .searchButton {
   padding: 12px 16px;
-  border: 1px solid var(--border-color);
-  border-left: none;
-  border-radius: 0 24px 24px 0;
-  background-color: var(--card-bg);
+  border: none;
+  background-color: transparent;
   color: var(--text-primary);
   cursor: pointer;
   font-size: 16px;
@@ -170,13 +194,19 @@
   padding: 24px 0;
 }
 
+.resultsInfo {
+  margin: 0;
+  padding-top: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
 /* Video Card */
 .videoCard {
   background-color: var(--card-bg);
   border-radius: 12px;
   overflow: hidden;
   transition: transform 0.2s, box-shadow 0.2s;
-  cursor: pointer;
 }
 
 .videoCard:hover {
@@ -245,7 +275,6 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-bottom: 12px;
 }
 
 .videoViews,
@@ -254,28 +283,14 @@
   color: var(--text-secondary);
 }
 
-/* Video Actions */
-.videoActions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.actionButton {
-  padding: 8px 16px;
-  background-color: transparent;
-  color: var(--text-secondary);
-  border: 1px solid var(--border-color);
-  border-radius: 20px;
-  cursor: pointer;
+.videoUnavailable {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: rgba(255, 0, 0, 0.12);
+  color: #ff8a8a;
   font-size: 12px;
-  transition: all 0.2s;
-}
-
-.actionButton:hover {
-  background-color: var(--card-bg);
-  color: var(--text-primary);
-  border-color: var(--accent);
+  line-height: 1.4;
 }
 
 /* Footer */
@@ -350,10 +365,5 @@
   
   .videoInfo {
     padding: 10px;
-  }
-  
-  .actionButton {
-    padding: 6px 12px;
-    font-size: 11px;
   }
 }

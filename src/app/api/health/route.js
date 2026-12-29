@@ -1,60 +1,33 @@
-// Importamos NextResponse para crear respuestas HTTP
 import { NextResponse } from 'next/server';
-import sql from 'mssql';
+import { getPool } from '@/lib/db';
 
-// Configuración de SQL Server para verificar conexión
-const sqlConfig = {
-  user: process.env.AZURE_SQL_USER || 'azureuser',
-  password: process.env.AZURE_SQL_PASSWORD || '',
-  server: process.env.AZURE_SQL_SERVER || 'your-server.database.windows.net',
-  database: process.env.AZURE_SQL_DATABASE || 'miniyoutube',
-  options: {
-    encrypt: true, // Para Azure SQL Server
-    trustServerCertificate: false,
-    enableArithAbort: true,
-    requestTimeout: 30000
-  },
-  connectionTimeout: 30000
-};
+export const dynamic = 'force-dynamic';
 
-/**
- * GET handler - Endpoint de salud
- * 
- * Función para verificar que el backend y SQL Server están funcionando
- * Útil para monitoreo y debugging
- */
-export async function GET(request) {
-  let pool;
-  
+// GET /api/health -> verifica que la API y SQL Server respondan
+export async function GET() {
   try {
-    // Intentamos conectar a SQL Server para verificar que todo funciona
-    pool = await sql.connect(sqlConfig);
-    
-    // Ejecutamos una consulta simple para verificar la conexión
-    await pool.request().query('SELECT 1 as test');
-    
+    const pool = await getPool();
+    await pool.request().query('SELECT 1 AS test');
+
     return NextResponse.json({
       status: 'OK',
       timestamp: new Date().toISOString(),
       message: 'Backend y SQL Server funcionando correctamente',
-      database: 'SQL Server de Azure conectado'
+      database: 'SQL Server conectado',
     });
-    
   } catch (error) {
-    console.error('Error en health check:', error);
+    console.error('Error en GET /api/health:', error);
+
     return NextResponse.json(
       {
         status: 'ERROR',
         timestamp: new Date().toISOString(),
-        message: 'Error en la conexión a SQL Server de Azure',
-        error: error.message
+        message:
+          error.code === 'CONFIG_INCOMPLETA'
+            ? error.message
+            : 'Error en la conexion a SQL Server',
       },
       { status: 500 }
     );
-  } finally {
-    // Siempre cerrar la conexión
-    if (pool) {
-      await pool.close();
-    }
   }
 }
